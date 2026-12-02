@@ -12,7 +12,6 @@ A guide for running **PyADRecon** on Windows systems using either an executable 
 - [Requirements](#requirements)
 - [Quick Start](#quick-start)
 - [Installation Methods](#installation-methods)
-  - [Using Pre-built Executable](#using-pre-built-executable)
   - [Running with Python](#running-with-python)
   - [Building Your Own Executable](#building-your-own-executable)
 - [Output](#output)
