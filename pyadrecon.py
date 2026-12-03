@@ -347,6 +347,15 @@ def get_attr_list(entry, attr_name: str) -> List:
     return []
 
 
+def is_protected_group_sid(group_sid: str) -> bool:
+    """Check whether a group is protected by AdminSDHolder."""
+    return (
+        group_sid in PROTECTED_BUILTIN_SIDS or
+        (group_sid.startswith('S-1-5-21-') and
+         safe_int(group_sid.rsplit('-', 1)[-1], -1) in PROTECTED_GROUP_RIDS)
+    )
+
+
 def dn_to_fqdn(dn: str) -> str:
     """Convert Distinguished Name to FQDN."""
     if not dn:
@@ -2115,6 +2124,61 @@ class PyADRecon:
         logger.info(f"    Found {len(results)} fine-grained password policies")
         return results
 
+    def _get_group_membership_index(self):
+        """Build group links for direct, nested and primary memberships."""
+        group_entries = self.search(
+            self.base_dn,
+            "(objectCategory=group)",
+            ['name', 'sAMAccountName', 'distinguishedName', 'memberOf', 'objectSid'],
+            strict=True
+        )
+        groups_by_dn = {}
+        groups_by_sid = {}
+        for group_entry in group_entries:
+            group_dn = safe_str(get_attr(group_entry, 'distinguishedName', '')).casefold()
+            if not group_dn:
+                continue
+            group_sid = sid_to_string(get_attr(group_entry, 'objectSid'))
+            groups_by_dn[group_dn] = {
+                'name': safe_str(get_attr(group_entry, 'name', '')),
+                'sam': safe_str(get_attr(group_entry, 'sAMAccountName', '')),
+                'sid': group_sid,
+                'parents': [safe_str(dn).casefold() for dn in get_attr_list(group_entry, 'memberOf')]
+            }
+            if group_sid:
+                groups_by_sid[group_sid] = group_dn
+        return groups_by_dn, groups_by_sid
+
+    def _get_protected_memberships(self, entry, groups_by_dn, groups_by_sid):
+        """Resolve protected group and Protected Users membership."""
+        group_dns = [safe_str(dn).casefold() for dn in get_attr_list(entry, 'memberOf')]
+        object_sid = sid_to_string(get_attr(entry, 'objectSid'))
+        primary_group_rid = safe_int(get_attr(entry, 'primaryGroupID', ''))
+        if object_sid and primary_group_rid:
+            primary_group_sid = f"{object_sid.rsplit('-', 1)[0]}-{primary_group_rid}"
+            primary_group_dn = groups_by_sid.get(primary_group_sid)
+            if primary_group_dn:
+                group_dns.append(primary_group_dn)
+
+        visited = set()
+        matched = set()
+        in_protected_users_group = False
+        while group_dns:
+            group_dn = group_dns.pop()
+            if group_dn in visited:
+                continue
+            visited.add(group_dn)
+            group = groups_by_dn.get(group_dn)
+            if group:
+                group_sid = group['sid']
+                if is_protected_group_sid(group_sid):
+                    matched.add(group['name'] or group['sam'] or group_sid)
+                if group_sid.startswith('S-1-5-21-') and safe_int(group_sid.rsplit('-', 1)[-1], -1) == 525:
+                    in_protected_users_group = True
+                group_dns.extend(group['parents'])
+
+        return sorted(matched, key=str.casefold), in_protected_users_group
+
     def collect_users(self) -> List[Dict]:
         """Collect user objects."""
         logger.info("[-] Collecting Users - May take some time...")
@@ -2145,26 +2209,7 @@ class PyADRecon:
             groups_by_dn = None
             groups_by_sid = {}
             try:
-                group_entries = self.search(
-                    self.base_dn,
-                    "(objectCategory=group)",
-                    ['name', 'sAMAccountName', 'distinguishedName', 'memberOf', 'objectSid'],
-                    strict=True
-                )
-                groups_by_dn = {}
-                for group_entry in group_entries:
-                    group_dn = safe_str(get_attr(group_entry, 'distinguishedName', '')).casefold()
-                    if not group_dn:
-                        continue
-                    group_sid = sid_to_string(get_attr(group_entry, 'objectSid'))
-                    groups_by_dn[group_dn] = {
-                        'name': safe_str(get_attr(group_entry, 'name', '')),
-                        'sam': safe_str(get_attr(group_entry, 'sAMAccountName', '')),
-                        'sid': group_sid,
-                        'parents': [safe_str(dn).casefold() for dn in get_attr_list(group_entry, 'memberOf')]
-                    }
-                    if group_sid:
-                        groups_by_sid[group_sid] = group_dn
+                groups_by_dn, groups_by_sid = self._get_group_membership_index()
             except Exception as e:
                 logger.warning(f"Could not collect group memberships for users: {e}")
 
@@ -2270,39 +2315,11 @@ class PyADRecon:
                 user_sid = sid_to_string(get_attr(entry, 'objectSid'))
                 primary_group_id = get_attr(entry, 'primaryGroupID', '')
                 if groups_by_dn is not None:
-                    group_dns = [safe_str(dn).casefold() for dn in get_attr_list(entry, 'memberOf')]
-                    primary_group_rid = safe_int(primary_group_id)
-                    if user_sid and primary_group_rid:
-                        primary_group_sid = f"{user_sid.rsplit('-', 1)[0]}-{primary_group_rid}"
-                        primary_group_dn = groups_by_sid.get(primary_group_sid)
-                        if primary_group_dn:
-                            group_dns.append(primary_group_dn)
-
-                    visited = set()
-                    matched = set()
-                    in_protected_users_group = 'No'
-                    while group_dns:
-                        group_dn = group_dns.pop()
-                        if group_dn in visited:
-                            continue
-                        visited.add(group_dn)
-                        group = groups_by_dn.get(group_dn)
-                        if group:
-                            group_sid = group['sid']
-                            is_domain_group = group_sid.startswith('S-1-5-21-')
-                            group_rid = safe_int(group_sid.rsplit('-', 1)[-1], -1)
-                            is_protected_group = (
-                                group_sid in PROTECTED_BUILTIN_SIDS or
-                                (is_domain_group and group_rid in PROTECTED_GROUP_RIDS)
-                            )
-                            if is_protected_group:
-                                matched.add(group['name'] or group['sam'] or group_sid)
-                            if is_domain_group and group_rid == 525:
-                                in_protected_users_group = 'Yes'
-                            group_dns.extend(group['parents'])
-
-                    protected_memberships = sorted(matched, key=str.casefold)
+                    protected_memberships, in_protected_users = self._get_protected_memberships(
+                        entry, groups_by_dn, groups_by_sid
+                    )
                     in_protected_group = 'Yes' if protected_memberships else 'No'
+                    in_protected_users_group = 'Yes' if in_protected_users else 'No'
 
                 results.append({
                     "UserName": get_attr(entry, 'sAMAccountName', ''),
@@ -3266,10 +3283,11 @@ class PyADRecon:
             )
             
             # Combine all lists
-            entries.extend(service_entries)
-            entries.extend(msa_entries)
+            entries = [(entry, True) for entry in entries]
+            entries.extend((entry, False) for entry in service_entries)
+            entries.extend((entry, False) for entry in msa_entries)
 
-            for entry in entries:
+            for entry, is_computer in entries:
                 uac = get_attr(entry, 'userAccountControl', 0)
                 uac_parsed = parse_uac(uac)
 
@@ -3380,6 +3398,7 @@ class PyADRecon:
                     "Delegation Type": delegation_type or "",
                     "Delegation Protocol": delegation_protocol or "",
                     "Delegation Services": delegation_services or "",
+                    "Pre2K Computer": is_computer and (safe_int(uac) & 0x1020) == 0x1020,
                     "Primary Group ID": get_attr(entry, 'primaryGroupID', ''),
                     "SID": sid_to_string(get_attr(entry, 'objectSid')),
                     "SIDHistory": sid_history_str,
@@ -4983,6 +5002,12 @@ class PyADRecon:
         """Collect protected groups and AdminSDHolder information."""
         logger.info("[-] Collecting Protected Groups & AdminSDHolder...")
         results = []
+        groups_by_dn = None
+        groups_by_sid = {}
+        try:
+            groups_by_dn, groups_by_sid = self._get_group_membership_index()
+        except Exception as e:
+            logger.warning(f"Could not collect group memberships for adminCount: {e}")
 
         try:
             # Well-known protected groups (these inherit from AdminSDHolder)
@@ -5013,20 +5038,12 @@ class PyADRecon:
                 'krbtgt'
             ]
             
-            # Highly privileged groups that should be in Protected Users group
-            highly_privileged_groups = [
-                'Domain Admins',
-                'Enterprise Admins',
-                'Schema Admins',
-                'Administrators'
-            ]
-            
             # First, get all users/groups with adminCount=1
             entries = self.search(
                 self.base_dn,
                 "(&(adminCount=1)(|(objectCategory=person)(objectCategory=group)))",
                 ['sAMAccountName', 'name', 'objectCategory', 'distinguishedName', 
-                 'memberOf', 'objectSid', 'whenChanged', 'lastLogonTimestamp']
+                 'memberOf', 'primaryGroupID', 'objectSid', 'whenChanged', 'lastLogonTimestamp']
             )
             
             for entry in entries:
@@ -5039,8 +5056,8 @@ class PyADRecon:
                 # Check if this is the built-in Administrator account (RID 500)
                 is_builtin_administrator = False
                 obj_sid = get_attr(entry, 'objectSid')
+                sid_str = sid_to_string(obj_sid)
                 if obj_sid:
-                    sid_str = sid_to_string(obj_sid)
                     # Built-in Administrator always has RID 500 (ends with -500)
                     if sid_str and sid_str.endswith('-500'):
                         is_builtin_administrator = True
@@ -5048,7 +5065,7 @@ class PyADRecon:
                 member_of = get_attr_list(entry, 'memberOf')
                 
                 # Check if this GROUP object IS one of the protected groups
-                is_protected_group_object = not is_user and name in protected_groups
+                is_protected_group_object = not is_user and is_protected_group_sid(sid_str)
                 
                 # Check if this is a built-in account (like krbtgt)
                 is_builtin_account = is_user and sam_account.lower() in [a.lower() for a in builtin_accounts]
@@ -5057,8 +5074,8 @@ class PyADRecon:
                 # Check if this account is in a protected group (for users)
                 in_protected_group = False
                 protected_group_membership = []
-                in_highly_privileged_group = False
                 in_protected_users_group = False
+                still_in_protected_groups = 'Yes' if is_protected_group_object else 'Unknown'
                 
                 if is_user:
                     # For users, check their group memberships
@@ -5070,10 +5087,16 @@ class PyADRecon:
                             if group_name in protected_groups:
                                 in_protected_group = True
                                 protected_group_membership.append(group_name)
-                            if group_name in highly_privileged_groups:
-                                in_highly_privileged_group = True
                             if group_name == 'Protected Users':
                                 in_protected_users_group = True
+
+                if groups_by_dn is not None:
+                    protected_group_membership, in_protected_users = self._get_protected_memberships(
+                        entry, groups_by_dn, groups_by_sid
+                    )
+                    in_protected_group = bool(protected_group_membership)
+                    in_protected_users_group = in_protected_users if is_user else False
+                    still_in_protected_groups = 'Yes' if is_protected_group_object or in_protected_group else 'No'
                 
                 # Determine status
                 if is_protected_group_object:
@@ -5129,7 +5152,7 @@ class PyADRecon:
                         risk_level = "Low"
                         recommendations.append("Properly secured in 'Protected Users' group")
                         security_notes.append("Enhanced authentication security enabled")
-                elif is_user and (in_highly_privileged_group or in_protected_group):
+                elif is_user and in_protected_group:
                     # SECURITY CRITICAL: Tier-0 privileged users are prime targets for attackers
                     if not in_protected_users_group:
                         risk_level = "HIGH"
@@ -5170,6 +5193,7 @@ class PyADRecon:
                     "Type": obj_type,
                     "Status": status,
                     "Last Logon": last_logon_str,
+                    "Still in Protected Groups": still_in_protected_groups,
                     "In Protected Users Group": "Yes" if in_protected_users_group else "No",
                     "Risk Level": risk_level,
                     "Recommendations": "; ".join(recommendations) if recommendations else "None",
@@ -5880,6 +5904,7 @@ class PyADRecon:
                 red_columns = {
                     "Delegation Type": ("Unconstrained", "Unconstrained"),
                     "EOL Status": ("EoL", "EoL"),
+                    "Pre2K Computer": (True, "True"),
                 }
                 
                 # Medium security issues (ORANGE)
@@ -5948,7 +5973,7 @@ class PyADRecon:
                             # Only gray cells that haven't been colored by security issues
                             cell = ws.cell(row=row_idx, column=col)
                             # Skip the Enabled column itself (keep it yellow)
-                            if col != headers.get("Enabled"):
+                            if col not in [headers.get("Enabled"), headers.get("Pre2K Computer")]:
                                 # Keep security highlighting visible
                                 if cell.fill.start_color.rgb not in ["00FFB3BA", "00FFD9B3", "00FFFFB3"]:
                                     cell.fill = gray_fill
@@ -6353,6 +6378,15 @@ class PyADRecon:
                         elif risk_value == "MEDIUM":
                             risk_cell.fill = orange_fill
                         # Low risk remains uncolored (not a problem, just normal/expected)
+
+                    # Highlight current protected group membership
+                    if "Still in Protected Groups" in headers:
+                        protected_group_cell = ws.cell(row=row_idx, column=headers["Still in Protected Groups"])
+                        if protected_group_cell.value == "Yes":
+                            green_fill = PatternFill(start_color="B3FFB3", end_color="B3FFB3", fill_type="solid")
+                            protected_group_cell.fill = green_fill
+                        elif protected_group_cell.value == "No":
+                            protected_group_cell.fill = red_fill
                     
                     # Highlight In Protected Users Group column (GREEN when Yes, RED when No for high-risk accounts)
                     if "In Protected Users Group" in headers and "Risk Level" in headers:
@@ -6495,12 +6529,17 @@ class PyADRecon:
             ws = wb[sheet_name]
             if ws.max_row <= 1:  # Skip if only header or empty
                 continue
+            pre2k_col = None
+            if sheet_name == "Computers":
+                pre2k_col = next((cell.column for cell in ws[1] if cell.value == "Pre2K Computer"), None)
             
             # Apply stripe to every other row (starting from row 2, skipping header)
             for row_idx in range(2, ws.max_row + 1):
                 # Only apply stripe to even rows
                 if row_idx % 2 == 0:
                     for col_idx in range(1, ws.max_column + 1):
+                        if col_idx == pre2k_col:
+                            continue
                         cell = ws.cell(row=row_idx, column=col_idx)
                         # Only apply stripe if cell doesn't already have a fill color from security formatting
                         # Check if cell has no fill or has default fill
@@ -7508,6 +7547,27 @@ def generate_excel_from_csv(csv_dir: str, output_file: str = None):
             if sheet_name not in ["Table of Contents", "User Stats", "Computer Stats"]:
                 if ws.max_row > 0 and ws.max_column > 0:
                     ws.auto_filter.ref = ws.dimensions
+
+            if sheet_name == "Computers":
+                pre2k_col = next((cell.column for cell in ws[1] if cell.value == "Pre2K Computer"), None)
+                if pre2k_col:
+                    red_fill = PatternFill(start_color="FFB3BA", end_color="FFB3BA", fill_type="solid")
+                    for row_idx in range(2, ws.max_row + 1):
+                        cell = ws.cell(row=row_idx, column=pre2k_col)
+                        if cell.value in [True, "True", "TRUE"]:
+                            cell.fill = red_fill
+
+            if sheet_name == "adminCount":
+                protected_group_col = next((cell.column for cell in ws[1] if cell.value == "Still in Protected Groups"), None)
+                if protected_group_col:
+                    green_fill = PatternFill(start_color="B3FFB3", end_color="B3FFB3", fill_type="solid")
+                    red_fill = PatternFill(start_color="FFB3BA", end_color="FFB3BA", fill_type="solid")
+                    for row_idx in range(2, ws.max_row + 1):
+                        cell = ws.cell(row=row_idx, column=protected_group_col)
+                        if cell.value == "Yes":
+                            cell.fill = green_fill
+                        elif cell.value == "No":
+                            cell.fill = red_fill
         
         wb.save(filename)
         wb.close()
