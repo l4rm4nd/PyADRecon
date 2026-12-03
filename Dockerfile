@@ -59,6 +59,7 @@ COPY --from=builder /install /usr/local
 # Copy application
 COPY pyadrecon.py /app/
 COPY dashboard_generator.py /app/
+COPY dashboard_assets /app/dashboard_assets
 
 WORKDIR /app
 ENTRYPOINT ["python", "pyadrecon.py"]

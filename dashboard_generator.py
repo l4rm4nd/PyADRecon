@@ -11,6 +11,7 @@ import base64
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta
+from importlib.resources import files
 from pathlib import Path
 
 
@@ -46,6 +47,11 @@ class DashboardGenerator:
     
     def generate_html(self):
         """Generate the complete HTML dashboard."""
+
+        assets = files('dashboard_assets')
+
+        def asset(name):
+            return (assets / name).read_text(encoding='utf-8')
         
         # Embed data as JavaScript
         data_json = json.dumps(self.data, indent=2)
@@ -69,20 +75,22 @@ class DashboardGenerator:
     <title>PyADRecon Dashboard</title>
     
     <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script>{asset('tailwind.js')}</script>
     
     <!-- Vue.js 3 -->
-    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script>{asset('vue.global.prod.js')}</script>
     
     <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+    <script>{asset('chart.umd.js')}</script>
     
     <!-- Vis.js Network for graph visualization -->
-    <script src="https://unpkg.com/vis-network@9.1.6/standalone/umd/vis-network.min.js"></script>
-    <link href="https://unpkg.com/vis-network@9.1.6/styles/vis-network.min.css" rel="stylesheet" />
+    <script>{asset('vis-network.min.js')}</script>
+    <style>{asset('vis-network.min.css')}</style>
     
     <!-- Font Awesome for icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <style>{asset('font-awesome-inline.css')}</style>
+
+    <script type="text/plain" id="third-party-licenses">{asset('LICENSES.txt')}</script>
     
     <style>
         [v-cloak] {{ display: none; }}

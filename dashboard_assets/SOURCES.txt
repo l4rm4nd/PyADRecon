@@ -1,0 +1,6 @@
+Tailwind CSS browser build: https://cdn.tailwindcss.com (3.4.17)
+Vue global production build: https://unpkg.com/vue@3.5.46/dist/vue.global.prod.js
+Chart.js UMD build: https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js
+vis-network standalone UMD build: https://unpkg.com/vis-network@9.1.6/standalone/umd/vis-network.min.js
+vis-network stylesheet: https://unpkg.com/vis-network@9.1.6/styles/vis-network.min.css
+Font Awesome Free stylesheet and WOFF2 fonts: https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/
