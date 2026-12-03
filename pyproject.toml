@@ -33,6 +33,10 @@ pyadrecon = "pyadrecon:main"
 
 [tool.setuptools]
 py-modules = ["pyadrecon", "dashboard_generator"]
+packages = ["dashboard_assets"]
+
+[tool.setuptools.package-data]
+dashboard_assets = ["*.js", "*.css", "*.txt"]
 
 # Version comes from Git tags like v0.11.0. CI will build from the tag ref.
 [tool.setuptools_scm]

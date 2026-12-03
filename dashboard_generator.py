@@ -11,6 +11,7 @@ import base64
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta
+from importlib.resources import files
 from pathlib import Path
 
 
@@ -46,6 +47,11 @@ class DashboardGenerator:
     
     def generate_html(self):
         """Generate the complete HTML dashboard."""
+
+        assets = files('dashboard_assets')
+
+        def asset(name):
+            return (assets / name).read_text(encoding='utf-8')
         
         # Embed data as JavaScript
         data_json = json.dumps(self.data, indent=2)
@@ -69,20 +75,22 @@ class DashboardGenerator:
     <title>PyADRecon Dashboard</title>
     
     <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script>{asset('tailwind.js')}</script>
     
     <!-- Vue.js 3 -->
-    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script>{asset('vue.global.prod.js')}</script>
     
     <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+    <script>{asset('chart.umd.js')}</script>
     
     <!-- Vis.js Network for graph visualization -->
-    <script src="https://unpkg.com/vis-network@9.1.6/standalone/umd/vis-network.min.js"></script>
-    <link href="https://unpkg.com/vis-network@9.1.6/styles/vis-network.min.css" rel="stylesheet" />
+    <script>{asset('vis-network.min.js')}</script>
+    <style>{asset('vis-network.min.css')}</style>
     
     <!-- Font Awesome for icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <style>{asset('font-awesome-inline.css')}</style>
+
+    <script type="text/plain" id="third-party-licenses">{asset('LICENSES.txt')}</script>
     
     <style>
         [v-cloak] {{ display: none; }}
@@ -985,6 +993,11 @@ class DashboardGenerator:
                                         <i v-if="vulnCertTemplateSortColumn === 'Template Name'" :class="vulnCertTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
                                         <i v-else class="fas fa-sort ml-1 opacity-30"></i>
                                     </th>
+                                    <th @click="sortVulnCertTemplates('Enabled')" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700">
+                                        Enabled
+                                        <i v-if="vulnCertTemplateSortColumn === 'Enabled'" :class="vulnCertTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
+                                        <i v-else class="fas fa-sort ml-1 opacity-30"></i>
+                                    </th>
                                     <th @click="sortVulnCertTemplates('ESC Vulnerabilities')" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700">
                                         ESC Vulnerabilities
                                         <i v-if="vulnCertTemplateSortColumn === 'ESC Vulnerabilities'" :class="vulnCertTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
@@ -1015,6 +1028,11 @@ class DashboardGenerator:
                             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                                 <tr v-for="template in paginatedVulnCertTemplates" :key="template['Template Name']">
                                     <td class="px-6 py-4 whitespace-nowrap font-medium">{{{{ template['Template Name'] }}}}</td>
+                                    <td class="px-6 py-4">
+                                        <span v-if="template['Enabled'] === true || template['Enabled'] === 'True'" class="badge badge-info">Yes</span>
+                                        <span v-else-if="template['Enabled'] === false || template['Enabled'] === 'False'" class="badge badge-none">No</span>
+                                        <span v-else class="badge badge-medium">Unknown</span>
+                                    </td>
                                     <td class="px-6 py-4">
                                         <span v-if="template['ESC Vulnerabilities'] !== 'None'" class="text-red-600 dark:text-red-400 font-semibold">
                                             {{{{ template['ESC Vulnerabilities'] }}}}
@@ -2388,6 +2406,11 @@ class DashboardGenerator:
                                         <i v-if="certTemplateSortColumn === 'Template Name'" :class="certTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
                                         <i v-else class="fas fa-sort ml-1 opacity-30"></i>
                                     </th>
+                                    <th @click="sortCertTemplates('Enabled')" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700">
+                                        Enabled
+                                        <i v-if="certTemplateSortColumn === 'Enabled'" :class="certTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
+                                        <i v-else class="fas fa-sort ml-1 opacity-30"></i>
+                                    </th>
                                     <th @click="sortCertTemplates('Risk Factors')" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700">
                                         Risk Factors
                                         <i v-if="certTemplateSortColumn === 'Risk Factors'" :class="certTemplateSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
@@ -2418,6 +2441,11 @@ class DashboardGenerator:
                             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                                 <tr v-for="template in paginatedCertTemplates" :key="template['Template Name']">
                                     <td class="px-6 py-4 whitespace-nowrap font-medium">{{{{ template['Template Name'] }}}}</td>
+                                    <td class="px-6 py-4">
+                                        <span v-if="template['Enabled'] === true || template['Enabled'] === 'True'" class="badge badge-info">Yes</span>
+                                        <span v-else-if="template['Enabled'] === false || template['Enabled'] === 'False'" class="badge badge-none">No</span>
+                                        <span v-else class="badge badge-medium">Unknown</span>
+                                    </td>
                                     <td class="px-6 py-4 text-sm">{{{{ template['Risk Factors'] !== 'None' ? template['Risk Factors'] : '-' }}}}</td>
                                     <td class="px-6 py-4">
                                         <span v-if="template['Risk Level'] === 'CRITICAL'" class="badge badge-critical">CRITICAL</span>
@@ -2945,7 +2973,7 @@ class DashboardGenerator:
                     return csvData.krbtgt || [];
                 }},
                 protectedGroups() {{
-                    return csvData.ProtectedGroups || [];
+                    return csvData.adminCount || [];
                 }},
                 
                 aboutInfo() {{
