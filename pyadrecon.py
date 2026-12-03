@@ -1029,14 +1029,21 @@ class PyADRecon:
                         else:
                             logger.info(f"Obtaining Kerberos ticket for {user_principal}...")
                             try:
-                                kinit_proc = subprocess.Popen(
-                                    ['kinit', user_principal],
-                                    stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE,
-                                    text=True
-                                )
-                                stdout, stderr = kinit_proc.communicate(input=self.config.password + '\n', timeout=10)
+                                # Heimdal kinit needs --password-file=STDIN to read the password from stdin;
+                                # MIT kinit rejects that option, so retry without it.
+                                kinit_cmds = [['kinit', '--password-file=STDIN', user_principal],
+                                              ['kinit', user_principal]]
+                                for kinit_cmd in kinit_cmds:
+                                    kinit_proc = subprocess.Popen(
+                                        kinit_cmd,
+                                        stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE,
+                                        text=True
+                                    )
+                                    stdout, stderr = kinit_proc.communicate(input=self.config.password + '\n', timeout=10)
+                                    if kinit_proc.returncode == 0 or 'unrecognized option' not in stderr.lower():
+                                        break
 
                                 if kinit_proc.returncode != 0:
                                     logger.error(f"Failed to obtain Kerberos ticket: {stderr.strip()}")
