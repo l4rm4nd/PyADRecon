@@ -119,6 +119,25 @@ SAM_COMPUTER_OBJECT = 805306369
 SAM_GROUP_OBJECT = 268435456
 SAM_ALIAS_OBJECT = 536870912
 
+# Well-known group identifiers are stable across domain languages and renames
+PROTECTED_GROUP_RIDS = {
+    512,  # Domain Admins
+    516,  # Domain Controllers
+    518,  # Schema Admins
+    519,  # Enterprise Admins
+    521,  # Read-only Domain Controllers
+    526,  # Key Admins
+    527,  # Enterprise Key Admins
+}
+PROTECTED_BUILTIN_SIDS = {
+    'S-1-5-32-544',  # Administrators
+    'S-1-5-32-548',  # Account Operators
+    'S-1-5-32-549',  # Server Operators
+    'S-1-5-32-550',  # Print Operators
+    'S-1-5-32-551',  # Backup Operators
+    'S-1-5-32-552',  # Replicator
+}
+
 # UserAccountControl flags
 UAC_FLAGS = {
     0x0001: "SCRIPT",
@@ -933,6 +952,7 @@ class PyADRecon:
         self.start_time: datetime = datetime.now()
         self._sid_cache: Dict[str, str] = {}  # Cache for SID-to-name resolution
         self.domain_sid_to_name: Dict[str, str] = {}  # Mapping of domain SIDs to domain names from trusts
+        self._template_ca_index: Optional[Dict[str, List[str]]] = None
 
     def connect(self) -> bool:
         """Establish LDAP connection. Try LDAPS first, fall back to LDAP if it fails."""
@@ -1217,8 +1237,11 @@ class PyADRecon:
         logger.info(f"Config DN: {self.config_dn}")
 
     def search(self, search_base: str, search_filter: str, attributes: List[str] = None,
-               search_scope: int = SUBTREE, controls: list = None) -> List:
-        """Perform paged LDAP search with optional controls."""
+               search_scope: int = SUBTREE, controls: list = None, strict: bool = False) -> List:
+        """Perform paged LDAP search with optional controls.
+
+        In strict mode, raise LDAP errors instead of treating them as empty results.
+        """
         if attributes is None:
             attributes = ['*']
 
@@ -1233,6 +1256,8 @@ class PyADRecon:
                 paged_cookie=None,
                 controls=controls
             )
+            if strict and self.conn.result.get('result', 0) != 0:
+                raise LDAPException(f"LDAP search failed: {self.conn.result}")
 
             entries.extend(self.conn.entries)
 
@@ -1248,9 +1273,13 @@ class PyADRecon:
                     paged_cookie=cookie,
                     controls=controls
                 )
+                if strict and self.conn.result.get('result', 0) != 0:
+                    raise LDAPException(f"LDAP search failed: {self.conn.result}")
                 entries.extend(self.conn.entries)
 
         except LDAPException as e:
+            if strict:
+                raise
             logger.warning(f"Search error: {e}")
 
         return entries
@@ -2112,6 +2141,33 @@ class PyADRecon:
                  'whenCreated', 'whenChanged', 'ntSecurityDescriptor']
             )
 
+            # Build group membership links once for all users
+            groups_by_dn = None
+            groups_by_sid = {}
+            try:
+                group_entries = self.search(
+                    self.base_dn,
+                    "(objectCategory=group)",
+                    ['name', 'sAMAccountName', 'distinguishedName', 'memberOf', 'objectSid'],
+                    strict=True
+                )
+                groups_by_dn = {}
+                for group_entry in group_entries:
+                    group_dn = safe_str(get_attr(group_entry, 'distinguishedName', '')).casefold()
+                    if not group_dn:
+                        continue
+                    group_sid = sid_to_string(get_attr(group_entry, 'objectSid'))
+                    groups_by_dn[group_dn] = {
+                        'name': safe_str(get_attr(group_entry, 'name', '')),
+                        'sam': safe_str(get_attr(group_entry, 'sAMAccountName', '')),
+                        'sid': group_sid,
+                        'parents': [safe_str(dn).casefold() for dn in get_attr_list(group_entry, 'memberOf')]
+                    }
+                    if group_sid:
+                        groups_by_sid[group_sid] = group_dn
+            except Exception as e:
+                logger.warning(f"Could not collect group memberships for users: {e}")
+
             for entry in entries:
                 uac = get_attr(entry, 'userAccountControl', 0)
                 uac_parsed = parse_uac(uac)
@@ -2207,6 +2263,47 @@ class PyADRecon:
                 sid_history = get_attr_list(entry, 'sIDHistory')
                 sid_history_str = ", ".join([sid_to_string(s) for s in sid_history]) if sid_history else ""
 
+                # Check memberships through parent groups, including the primary group
+                protected_memberships = []
+                in_protected_group = 'Unknown'
+                in_protected_users_group = 'Unknown'
+                user_sid = sid_to_string(get_attr(entry, 'objectSid'))
+                primary_group_id = get_attr(entry, 'primaryGroupID', '')
+                if groups_by_dn is not None:
+                    group_dns = [safe_str(dn).casefold() for dn in get_attr_list(entry, 'memberOf')]
+                    primary_group_rid = safe_int(primary_group_id)
+                    if user_sid and primary_group_rid:
+                        primary_group_sid = f"{user_sid.rsplit('-', 1)[0]}-{primary_group_rid}"
+                        primary_group_dn = groups_by_sid.get(primary_group_sid)
+                        if primary_group_dn:
+                            group_dns.append(primary_group_dn)
+
+                    visited = set()
+                    matched = set()
+                    in_protected_users_group = 'No'
+                    while group_dns:
+                        group_dn = group_dns.pop()
+                        if group_dn in visited:
+                            continue
+                        visited.add(group_dn)
+                        group = groups_by_dn.get(group_dn)
+                        if group:
+                            group_sid = group['sid']
+                            is_domain_group = group_sid.startswith('S-1-5-21-')
+                            group_rid = safe_int(group_sid.rsplit('-', 1)[-1], -1)
+                            is_protected_group = (
+                                group_sid in PROTECTED_BUILTIN_SIDS or
+                                (is_domain_group and group_rid in PROTECTED_GROUP_RIDS)
+                            )
+                            if is_protected_group:
+                                matched.add(group['name'] or group['sam'] or group_sid)
+                            if is_domain_group and group_rid == 525:
+                                in_protected_users_group = 'Yes'
+                            group_dns.extend(group['parents'])
+
+                    protected_memberships = sorted(matched, key=str.casefold)
+                    in_protected_group = 'Yes' if protected_memberships else 'No'
+
                 results.append({
                     "UserName": get_attr(entry, 'sAMAccountName', ''),
                     "Name": get_attr(entry, 'name', ''),
@@ -2235,8 +2332,11 @@ class PyADRecon:
                     "Delegation Services": delegation_services or "",
                     "Logon Workstations": get_attr(entry, 'userWorkstations', ''),
                     "AdminCount": get_attr(entry, 'adminCount', ''),
-                    "Primary GroupID": get_attr(entry, 'primaryGroupID', ''),
-                    "SID": sid_to_string(get_attr(entry, 'objectSid')),
+                    "In a Protected Group": in_protected_group,
+                    "Protected Group(s)": ', '.join(protected_memberships),
+                    "In Protected Users Group": in_protected_users_group,
+                    "Primary GroupID": primary_group_id,
+                    "SID": user_sid,
                     "SIDHistory": sid_history_str,
                     "HasSPN": has_spn,
                     "Description": get_attr(entry, 'description', ''),
@@ -4564,6 +4664,10 @@ class PyADRecon:
             )
 
             for entry in entries:
+                template_name = safe_str(get_attr(entry, 'cn', ''))
+                template_cas = (self._template_ca_index or {}).get(template_name.casefold(), [])
+                enabled = 'Unknown' if self._template_ca_index is None else bool(template_cas)
+
                 # Parse enrollment permissions and owner from security descriptor
                 enrollment_principals, auto_enrollment_principals, owner_principal = self._parse_enrollment_rights(entry)
                 
@@ -4786,9 +4890,11 @@ class PyADRecon:
                 owner_str = owner_principal if owner_principal else 'Unknown'
                     
                 results.append({
-                    "Template Name": get_attr(entry, 'cn', ''),
+                    "Template Name": template_name,
                     "Display Name": get_attr(entry, 'displayName', ''),
                     "Distinguished Name": get_attr(entry, 'distinguishedName', ''),
+                    "Enabled": enabled,
+                    "Issuing CAs": '; '.join(template_cas) if template_cas else ('Unknown' if enabled == 'Unknown' else 'None'),
                     "Owner": owner_str,
                     "Schema Version": safe_int(get_attr(entry, 'msPKI-Template-Schema-Version', 0)),
                     "Created": format_datetime(get_attr(entry, 'whenCreated')),
@@ -4826,28 +4932,34 @@ class PyADRecon:
         """Collect AD Certificate Services certificate authorities."""
         logger.info("[-] Collecting ADCS Certificate Authorities...")
         results = []
+        self._template_ca_index = None
 
         try:
             # CAs are stored in CN=Enrollment Services,CN=Public Key Services,CN=Services,CN=Configuration
             pki_dn = f"CN=Enrollment Services,CN=Public Key Services,CN=Services,{self.config_dn}"
             
+            # A failed CA lookup must not make every template appear disabled
             entries = self.search(
                 pki_dn,
                 "(objectClass=pKIEnrollmentService)",
                 ['cn', 'displayName', 'distinguishedName', 'dNSHostName',
                  'whenCreated', 'whenChanged', 'cACertificate', 'certificateTemplates',
-                 'msPKI-Enrollment-Servers', 'flags']
+                'msPKI-Enrollment-Servers', 'flags'],
+                strict=True
             )
+
+            template_ca_index: Dict[str, List[str]] = {}
 
             for entry in entries:
                 # Get certificate templates this CA issues
-                templates = get_attr(entry, 'certificateTemplates', [])
-                if isinstance(templates, str):
-                    templates = [templates]
+                ca_name = safe_str(get_attr(entry, 'cn', ''))
+                templates = get_attr_list(entry, 'certificateTemplates')
+                for template_name in templates:
+                    template_ca_index.setdefault(safe_str(template_name).casefold(), []).append(ca_name)
                 templates_str = ', '.join(templates) if templates else 'None'
                 
                 results.append({
-                    "CA Name": get_attr(entry, 'cn', ''),
+                    "CA Name": ca_name,
                     "Display Name": get_attr(entry, 'displayName', ''),
                     "DNS Hostname": get_attr(entry, 'dNSHostName', ''),
                     "Distinguished Name": get_attr(entry, 'distinguishedName', ''),
@@ -4856,6 +4968,8 @@ class PyADRecon:
                     "Certificate Templates": templates_str,
                     "Template Count": len(templates),
                 })
+
+            self._template_ca_index = template_ca_index
 
         except Exception as e:
             logger.warning(f"Error collecting certificate authorities: {e}")
@@ -4886,19 +5000,6 @@ class PyADRecon:
                 'Server Operators',
                 'Key Admins',
                 'Enterprise Key Admins',
-                'Cert Publishers',
-                'DnsAdmins',
-                'Group Policy Creator Owners',
-                'Incoming Forest Trust Builders',
-                'Network Configuration Operators',
-                'Windows Authorization Access Group',
-                'Terminal Server License Servers',
-                'RAS and IAS Servers',
-                'Allowed RODC Password Replication Group',
-                'Denied RODC Password Replication Group',
-                'Cloneable Domain Controllers',
-                'Protected Users',
-                'Cryptographic Operators'
             ]
             
             # Well-known built-in accounts that have adminCount=1 by design
@@ -5090,7 +5191,7 @@ class PyADRecon:
         users_in_protected_users = sum(1 for r in results if r['Type'] == 'User' and r['In Protected Users Group'] == 'Yes')
         total_users = sum(1 for r in results if r['Type'] == 'User')
         
-        self.results['ProtectedGroups'] = results
+        self.results['adminCount'] = results
         logger.info(f"    Found {total_count} AdminSDHolder objects ({total_users} users, {total_count - total_users} groups)")
         
         return results
@@ -5580,8 +5681,8 @@ class PyADRecon:
             self.collect_dmsa()
 
         if self.config.collect_adcs:
-            self.collect_certificate_templates()
             self.collect_certificate_authorities()
+            self.collect_certificate_templates()
 
         if self.config.collect_protected_groups:
             self.collect_protected_groups()
@@ -6234,9 +6335,9 @@ class PyADRecon:
                         except (ValueError, TypeError):
                             pass
         
-        # Format ProtectedGroups sheet
-        if "ProtectedGroups" in wb.sheetnames:
-            ws = wb["ProtectedGroups"]
+        # Format adminCount sheet
+        if "adminCount" in wb.sheetnames:
+            ws = wb["adminCount"]
             if ws.max_row > 1:  # Has data beyond header
                 headers = {cell.value: cell.column for cell in ws[1]}
                 
@@ -6433,7 +6534,7 @@ class PyADRecon:
             # Define sheet order to match ADRecon
             SHEET_ORDER = [
                 'AboutPyADRecon', 'Users', 'UserSPNs',
-                'krbtgt', 'ProtectedGroups', 'ASREPRoastable', 'Kerberoastable',
+                'krbtgt', 'adminCount', 'ASREPRoastable', 'Kerberoastable',
                 'gMSA', 'dMSA', 'GroupMembers', 'Groups', 'OUs', 'Computers',
                 'ComputerSPNs', 'LAPS', 'ManagedServiceAccounts', 'Printers', 'DNSZones', 'DNSRecords', 'gPLinks', 'GPOs',
                 'DomainControllers', 'CertificateTemplates', 'CertificateAuthorities',
@@ -6897,7 +6998,7 @@ def generate_excel_from_csv(csv_dir: str, output_file: str = None):
         # Define sheet order to match ADRecon
         SHEET_ORDER = [
             'AboutPyADRecon', 'Users', 'UserSPNs',
-            'krbtgt', 'ProtectedGroups', 'ASREPRoastable', 'Kerberoastable',
+            'krbtgt', 'adminCount', 'ASREPRoastable', 'Kerberoastable',
             'gMSA', 'dMSA', 'GroupMembers', 'Groups', 'OUs', 'Computers',
             'ComputerSPNs', 'LAPS', 'Printers', 'DNSZones', 'DNSRecords', 'gPLinks', 'GPOs',
             'DomainControllers', 'CertificateTemplates', 'CertificateAuthorities',
@@ -7680,7 +7781,7 @@ Examples:
         config.collect_gmsa = 'gmsa' in collect_modules or 'groupmanagedserviceaccounts' in collect_modules
         config.collect_dmsa = 'dmsa' in collect_modules or 'delegatedmanagedserviceaccounts' in collect_modules
         config.collect_adcs = 'adcs' in collect_modules or 'certificates' in collect_modules
-        config.collect_protected_groups = 'protectedgroups' in collect_modules or 'adminsd' in collect_modules
+        config.collect_protected_groups = 'admincount' in collect_modules or 'protectedgroups' in collect_modules or 'adminsd' in collect_modules
         config.collect_krbtgt = 'krbtgt' in collect_modules
         config.collect_asrep_roastable = 'asreproastable' in collect_modules or 'asrep' in collect_modules
         config.collect_kerberoastable = 'kerberoastable' in collect_modules or 'kerberoast' in collect_modules

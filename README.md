@@ -150,7 +150,7 @@ Though, you can freely select your own collection of modules to run:
 - `userspns` ✅
 - `groups` ✅
 - `groupmembers` ✅
-- `protectedgroups` ✅💥
+- `admincount` ✅💥
 - `krbtgt` ✅
 - `asreproastable` ✅
 - `kerberoastable` ✅
@@ -179,6 +179,7 @@ Though, you can freely select your own collection of modules to run:
 **Certificates**
 - `adcs` or `certificates` ✅💥
   - Detects ESC1, ESC2, ESC3, ESC4 and ESC9
+  - Reports whether each certificate template is enabled on an issuing CA and lists those CAs (`Unknown` if the CA lookup fails)
 
 **DNS**
 - `dnszones` ✅
@@ -187,6 +188,8 @@ Though, you can freely select your own collection of modules to run:
 ## HTML Dashboard
 
 PyADRecon automatically generates an HTML dashboard containing key statistics and security findings when all collection modules are executed.
+
+The generated dashboard includes its styles and JavaScript and can be opened without an internet connection.
 
 If needed, you can disable dashboard creation during initial data collection using `--no-dashboard`. The dashboard can later be generated from existing CSV files with `--generate-dashboard-from <CSV_DIR>`.
 
