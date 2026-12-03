@@ -1,3 +1,16 @@
+## [0.14.0](https://github.com/l4rm4nd/PyADRecon/compare/v0.13.7...v0.14.0) (2026-12-03)
+
+
+### Features
+
+* AD CS template Enabled status, protected group membership, adminCount report ([a2367da](https://github.com/l4rm4nd/PyADRecon/commit/a2367dab6c83fd62d99c862cab1f42d66d9d951d)), closes [#9](https://github.com/l4rm4nd/PyADRecon/issues/9) [#8](https://github.com/l4rm4nd/PyADRecon/issues/8)
+* bundle dashboard JS/CSS locally so the HTML report works offline ([5cf71ba](https://github.com/l4rm4nd/PyADRecon/commit/5cf71baf4e602593d64b1fea251b4d12143cd7df)), closes [#9](https://github.com/l4rm4nd/PyADRecon/issues/9)
+
+
+### Bug Fixes
+
+* fall back to plain kinit when --password-file is unsupported (MIT) ([2bad4ed](https://github.com/l4rm4nd/PyADRecon/commit/2bad4ed2c4985769648587f7642589435da4cf81))
+
 ## [0.13.7](https://github.com/l4rm4nd/PyADRecon/compare/v0.13.6...v0.13.7) (2026-07-10)
 
 
@@ -25,11 +38,4 @@
 ### Bug Fixes
 
 * bump impacket ([023b941](https://github.com/l4rm4nd/PyADRecon/commit/023b9415c434a224638fa451e8404c7833148803))
-
-## [0.13.3](https://github.com/l4rm4nd/PyADRecon/compare/v0.13.2...v0.13.3) (2026-02-22)
-
-
-### Bug Fixes
-
-* add EOL systemd detection ([81bdb7f](https://github.com/l4rm4nd/PyADRecon/commit/81bdb7f516a3023af08b7cab2be3b6242d68c174))
 
