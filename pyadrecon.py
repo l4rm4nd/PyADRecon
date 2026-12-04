@@ -103,7 +103,7 @@ if not KERBEROS_AVAILABLE:
 
 
 # Constants
-VERSION = "v0.14.0"  # Automatically updated by CI/CD pipeline during release
+VERSION = "v0.15.0"  # Automatically updated by CI/CD pipeline during release
 BANNER = f"""
 ╔═════════════════════════════════════════════════════════
 ║  PyADRecon {VERSION} - Python AD Reconnaissance Tool      
