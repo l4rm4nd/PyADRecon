@@ -1,3 +1,10 @@
+## [0.15.0](https://github.com/l4rm4nd/PyADRecon/compare/v0.14.0...v0.15.0) (2026-12-04)
+
+
+### Features
+
+* show pre-Windows 2000 computers and stale adminCount in dashboard ([e749854](https://github.com/l4rm4nd/PyADRecon/commit/e7498547f3adae23a7ca6c012c7c9b4892c55c67))
+
 ## [0.14.0](https://github.com/l4rm4nd/PyADRecon/compare/v0.13.7...v0.14.0) (2026-12-03)
 
 
@@ -31,11 +38,4 @@
 ### Bug Fixes
 
 * adjust dashboard generator ([8fd5a8b](https://github.com/l4rm4nd/PyADRecon/commit/8fd5a8bbc92c995cba1c49db84315974478b19c3)), closes [#6](https://github.com/l4rm4nd/PyADRecon/issues/6) [#7](https://github.com/l4rm4nd/PyADRecon/issues/7)
-
-## [0.13.4](https://github.com/l4rm4nd/PyADRecon/compare/v0.13.3...v0.13.4) (2026-06-30)
-
-
-### Bug Fixes
-
-* bump impacket ([023b941](https://github.com/l4rm4nd/PyADRecon/commit/023b9415c434a224638fa451e8404c7833148803))
 
