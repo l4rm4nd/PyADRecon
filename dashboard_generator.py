@@ -669,6 +669,23 @@ class DashboardGenerator:
                             </div>
                         </div>
                     </div>
+
+                    <div v-if="pre2kComputers.length > 0" @click="navigateToSection('findings', 'pre2k-section')" class="stat-card bg-white dark:bg-gray-800 rounded-lg shadow p-6 cursor-pointer hover:shadow-lg transition-shadow">
+                        <div class="flex items-center">
+                            <div class="flex-shrink-0 bg-red-100 dark:bg-red-900/30 rounded-md p-3">
+                                <i class="fas fa-laptop text-red-600 text-2xl"></i>
+                            </div>
+                            <div class="ml-5 w-0 flex-1">
+                                <dl>
+                                    <dt class="text-sm font-medium text-gray-500 dark:text-gray-400 truncate">Pre-Windows 2000 Computers</dt>
+                                    <dd class="text-3xl font-semibold text-gray-900 dark:text-white">{{{{ pre2kComputers.length }}}}</dd>
+                                    <dd class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                                        Likely predictable passwords
+                                    </dd>
+                                </dl>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 </div>
 
@@ -1559,6 +1576,11 @@ class DashboardGenerator:
                                         <i v-if="protectedGroupsSortColumn === 'AdminSDHolder Protected Group Membership'" :class="protectedGroupsSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
                                         <i v-else class="fas fa-sort ml-1 opacity-30"></i>
                                     </th>
+                                    <th @click="sortProtectedGroups('Still in Protected Groups')" class="px-4 py-3 text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600">
+                                        Still in Protected Group
+                                        <i v-if="protectedGroupsSortColumn === 'Still in Protected Groups'" :class="protectedGroupsSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
+                                        <i v-else class="fas fa-sort ml-1 opacity-30"></i>
+                                    </th>
                                     <th @click="sortProtectedGroups('In Protected Users Group')" class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600">
                                         Protected Users?
                                         <i v-if="protectedGroupsSortColumn === 'In Protected Users Group'" :class="protectedGroupsSortDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down'" class="ml-1"></i>
@@ -1600,6 +1622,11 @@ class DashboardGenerator:
                                         </div>
                                     </td>
                                     <td class="px-4 py-4 whitespace-nowrap text-center">
+                                        <span v-if="user['Still in Protected Groups'] === 'Yes'" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200">YES</span>
+                                        <span v-else-if="user['Still in Protected Groups'] === 'No'" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-orange-100 dark:bg-orange-900 text-orange-800 dark:text-orange-200" title="adminCount=1 is stale: the account is no longer in a protected group">STALE</span>
+                                        <span v-else class="text-gray-500 dark:text-gray-400 text-xs">{{{{ user['Still in Protected Groups'] || 'N/A' }}}}</span>
+                                    </td>
+                                    <td class="px-4 py-4 whitespace-nowrap text-center">
                                         <span v-if="user['In Protected Users Group'] === 'Yes' || user['In Protected Users Group'] === 'YES'" 
                                               class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200">
                                             ✓ YES
@@ -1629,7 +1656,7 @@ class DashboardGenerator:
                                     </td>
                                 </tr>
                                 <tr v-if="paginatedProtectedUsers.length === 0">
-                                    <td colspan="7" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">
+                                    <td colspan="8" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">
                                         No privileged user accounts found
                                     </td>
                                 </tr>
@@ -2328,6 +2355,77 @@ class DashboardGenerator:
                     </div>
                 </div>
 
+                <!-- Pre-Windows 2000 Computer Accounts -->
+                <div id="pre2k-section" v-if="pre2kComputers.length > 0" class="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+                    <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4">
+                        <i class="fas fa-laptop text-red-600"></i> Pre-Windows 2000 Computer Accounts ({{{{ pre2kComputers.length }}}})
+                    </h2>
+                    <div class="bg-red-50 dark:bg-red-900/20 border-l-4 border-red-500 p-4 mb-6">
+                        <h3 class="font-semibold text-red-800 dark:text-red-200 mb-2">🎯 Issue & Impact</h3>
+                        <p class="text-red-700 dark:text-red-300 text-sm mb-3">
+                            These enabled computer accounts have the WORKSTATION_TRUST_ACCOUNT and PASSWD_NOTREQD flags (userAccountControl 0x1020), which is how accounts created with the "Assign this computer account as a pre-Windows 2000 computer" option look. Such accounts are given a password equal to the lowercase computer name (without the trailing $). Accounts whose password was changed since creation are not exploitable, so treat these as candidates and check the password age.
+                        </p>
+                        <h3 class="font-semibold text-red-800 dark:text-red-200 mb-2">⚔️ Attacker Benefit</h3>
+                        <p class="text-red-700 dark:text-red-300 text-sm mb-3">
+                            Any domain user can try the predictable password and authenticate as the computer account, which gives a foothold in the domain. Computer accounts are often over-privileged (for example delegation rights or AD CS enrollment), and pre-created accounts are sometimes used for staging or joining Tier-0 systems.
+                        </p>
+                        <h3 class="font-semibold text-red-800 dark:text-red-200 mb-2">🔓 Exploitation Method</h3>
+                        <p class="text-red-700 dark:text-red-300 text-sm mb-3">
+                            Tools: pre2k (Garrett Foster), NetExec (<code>nxc smb -u computers.txt -p computers.txt --no-bruteforce</code>), Impacket (getTGT.py). Authenticate as <code>NAME$</code> with the password <code>name</code> and enumerate or abuse the account's rights.
+                        </p>
+                        <h3 class="font-semibold text-red-800 dark:text-red-200 mb-2">💡 Remediation</h3>
+                        <p class="text-red-700 dark:text-red-300 text-sm">
+                            Reset the machine account password to a random value (<code>Reset-ComputerMachinePassword</code> or <code>Set-ADAccountPassword</code>) and clear the PASSWD_NOTREQD flag. Delete accounts that are unused, and avoid the pre-Windows 2000 option when pre-creating computer accounts.
+                        </p>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                            <thead class="bg-gray-50 dark:bg-gray-700">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Computer Name</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Operating System</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Password Age</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase">Last Logon</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                                <tr v-for="computer in paginatedPre2k" :key="computer.UserName">
+                                    <td class="px-6 py-4">
+                                        <div class="font-medium">{{{{ computer.UserName }}}}</div>
+                                        <div v-if="computer.DNSHostName" class="text-xs text-gray-500 dark:text-gray-400 font-mono">{{{{ computer.DNSHostName }}}}</div>
+                                    </td>
+                                    <td class="px-6 py-4 text-sm">{{{{ computer['Operating System'] || 'N/A' }}}}</td>
+                                    <td class="px-6 py-4 text-sm">
+                                        <span v-if="computer['Password Age (days)'] !== ''">{{{{ computer['Password Age (days)'] }}}} days</span>
+                                        <span v-else class="text-gray-500 dark:text-gray-400">N/A</span>
+                                    </td>
+                                    <td class="px-6 py-4 text-sm">
+                                        <span v-if="computer['Logon Age (days)'] !== ''">{{{{ computer['Logon Age (days)'] }}}} days ago</span>
+                                        <span v-else class="text-gray-500 dark:text-gray-400">Never</span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div v-if="pre2kComputers.length > itemsPerPage" class="flex justify-between items-center py-4">
+                        <div class="text-sm text-gray-500 dark:text-gray-400">
+                            Showing {{{{ ((pre2kPage - 1) * itemsPerPage) + 1 }}}} to {{{{ Math.min(pre2kPage * itemsPerPage, pre2kComputers.length) }}}} of {{{{ pre2kComputers.length }}}} computers
+                        </div>
+                        <div class="flex gap-2">
+                            <button @click="pre2kPage = Math.max(1, pre2kPage - 1)" :disabled="pre2kPage === 1"
+                                    class="px-3 py-1 rounded bg-blue-600 text-white disabled:bg-gray-400">
+                                <i class="fas fa-chevron-left"></i> Previous
+                            </button>
+                            <span class="px-3 py-1">Page {{{{ pre2kPage }}}} of {{{{ Math.ceil(pre2kComputers.length / itemsPerPage) }}}}</span>
+                            <button @click="pre2kPage = Math.min(Math.ceil(pre2kComputers.length / itemsPerPage), pre2kPage + 1)"
+                                    :disabled="pre2kPage >= Math.ceil(pre2kComputers.length / itemsPerPage)"
+                                    class="px-3 py-1 rounded bg-blue-600 text-white disabled:bg-gray-400">
+                                Next <i class="fas fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Password Policy Analysis -->
                 <div id="password-policy-section" v-if="passwordPolicy.length > 0" class="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
                     <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-4">
@@ -2844,6 +2942,7 @@ class DashboardGenerator:
                     legacyOsSortColumn: null,
                     legacyOsSortDirection: 'asc',
                     legacyOsPage: 1,
+                    pre2kPage: 1,
                     unconstrainedDelegationPage: 1,
                     constrainedDelegationPage: 1,
                     sidHistoryPage: 1,
@@ -3251,6 +3350,7 @@ class DashboardGenerator:
                     if (this.foreignSecurityPrincipals.length > 0) count++; // Foreign Security Principals
                     if (this.vulnerableGMSA.length > 0) count++; // gMSA Misconfigurations
                     if (this.legacyOperatingSystems.length > 0) count++; // Legacy Operating Systems
+                    if (this.pre2kComputers.length > 0) count++; // Pre-Windows 2000 computers
                     return count;
                 }},
                 
@@ -4277,6 +4377,18 @@ class DashboardGenerator:
                     const start = (this.legacyOsPage - 1) * this.itemsPerPage;
                     const end = start + this.itemsPerPage;
                     return this.legacyOperatingSystems.slice(start, end);
+                }},
+
+                pre2kComputers() {{
+                    return this.computers.filter(c =>
+                        ['True', 'true', 'Yes'].includes(c['Pre2K Computer']) &&
+                        ['True', 'true', 'Yes'].includes(c.Enabled)
+                    );
+                }},
+
+                paginatedPre2k() {{
+                    const start = (this.pre2kPage - 1) * this.itemsPerPage;
+                    return this.pre2kComputers.slice(start, start + this.itemsPerPage);
                 }},
                 
                 paginatedUnconstrainedDelegation() {{
